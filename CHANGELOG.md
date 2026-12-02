@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.15.0](https://github.com/egmacke/stk/compare/v1.14.0...v1.15.0) (2026-12-02)
+
+
+### Features
+
+* restack only the current stack on sync and restack, with --all for every stack ([#49](https://github.com/egmacke/stk/issues/49)) ([8912a4a](https://github.com/egmacke/stk/commit/8912a4acf6d7bf5c1ed8fe9b78c850a55ac16639))
+
 ## [1.14.0](https://github.com/egmacke/stk/compare/v1.13.0...v1.14.0) (2026-11-04)
 
 

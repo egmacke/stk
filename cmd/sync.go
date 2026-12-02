@@ -9,7 +9,7 @@ import (
 )
 
 func newSyncCmd() *cobra.Command {
-	var stackOnly, noRestack, noCleanup, cleanup, noPulls, allWorktrees bool
+	var stackOnly, all, noRestack, noCleanup, cleanup, noPulls, allWorktrees bool
 	var stash autostashPref
 	cmd := &cobra.Command{
 		Use:   "sync",
@@ -17,6 +17,9 @@ func newSyncCmd() *cobra.Command {
 		Long: "Fetches the configured remote, fast-forwards trunk when git can prove that\n" +
 			"is safe, offers to delete the branches that are finished, and restacks what\n" +
 			"remains. stk sync never pushes, and never touches a remote branch.\n\n" +
+			"Standing on a stack, sync restacks that stack alone. The other stacks are\n" +
+			"left as they were, and stk offers to restack each one when you next check\n" +
+			"it out. From trunk, or with --all, every stack is restacked.\n\n" +
 			"A branch is finished when trunk already contains it, when its pull request\n" +
 			"landed, or when its pull request was closed or its remote branch deleted.\n" +
 			"The last two carry no proof that the commits live on anywhere else, so they\n" +
@@ -45,6 +48,9 @@ func newSyncCmd() *cobra.Command {
 			if cleanup && noCleanup {
 				return errors.New("use either --cleanup or --no-cleanup, not both")
 			}
+			if all && stackOnly {
+				return errors.New("use either --all or --stack, not both")
+			}
 			a, err := open()
 			if err != nil {
 				return err
@@ -63,6 +69,7 @@ func newSyncCmd() *cobra.Command {
 			// deletes nothing unless --cleanup was given.
 			err = operations.Sync(a.Env, operations.SyncOptions{
 				StackOnly:    stackOnly,
+				All:          all,
 				Restack:      !noRestack,
 				Cleanup:      mode,
 				NoPulls:      noPulls,
@@ -74,7 +81,8 @@ func newSyncCmd() *cobra.Command {
 			return err
 		},
 	}
-	cmd.Flags().BoolVarP(&stackOnly, "stack", "s", false, "only restack the stack containing the current branch")
+	cmd.Flags().BoolVarP(&all, "all", "a", false, "restack every stack, not only the one containing the current branch")
+	cmd.Flags().BoolVarP(&stackOnly, "stack", "s", false, "settle only the stack containing the current branch, on GitHub too")
 	cmd.Flags().BoolVar(&noRestack, "no-restack", false, "fetch, update trunk and clean up without rewriting branches")
 	cmd.Flags().BoolVar(&noCleanup, "no-cleanup", false, "never delete a branch")
 	cmd.Flags().BoolVar(&cleanup, "cleanup", false, "delete finished branches without prompting")

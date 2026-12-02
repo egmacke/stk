@@ -347,6 +347,30 @@ func (g *Graph) Root(b *Branch) *Branch {
 	return cur
 }
 
+// StackNeedsRestack reports whether any branch in the stack containing b is
+// out of date with its parent. Trunk belongs to no stack, so it never does.
+func (g *Graph) StackNeedsRestack(b *Branch) bool {
+	for _, node := range Subtree(g.Root(b)) {
+		if node.NeedsRestack() {
+			return true
+		}
+	}
+	return false
+}
+
+// StaleStacks returns the root of every stack that needs restacking, except
+// the one containing skip, in name order.
+func (g *Graph) StaleStacks(skip *Branch) []*Branch {
+	home := g.Root(skip)
+	var out []*Branch
+	for _, root := range g.Roots() {
+		if root != home && g.StackNeedsRestack(root) {
+			out = append(out, root)
+		}
+	}
+	return out
+}
+
 // Subtree returns b and every descendant, parents always before children.
 func Subtree(b *Branch) []*Branch {
 	if b == nil {

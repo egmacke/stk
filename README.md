@@ -162,10 +162,10 @@ stk restack
 | `stk split [branch] [--at <commit>]` | Divide a branch into several stacked branches |
 | `stk delete [branch...] [-y] [--remote]` | Delete branches, and offer to delete their remote branches |
 | `stk triage [--parent <p>]` | Go through every untracked branch, tracking or deleting each one |
-| `stk restack [--up\|--only]` | Rebase branches onto their parents |
+| `stk restack [--up\|--only\|--all]` | Rebase branches onto their parents |
 | `stk submit [branch] [--pull] [--draft] [--stack] [--force]`, `stk s`, `stk ss` | Push to the remote, optionally opening pull requests |
 | `stk ready [branch] [--stack] [--undo]` | Take a pull request out of draft, or put it back |
-| `stk sync [--stack] [--cleanup\|--no-cleanup] [--no-restack]` | Fetch, update trunk, prune finished branches, restack |
+| `stk sync [--all] [--stack] [--cleanup\|--no-cleanup] [--no-restack]` | Fetch, update trunk, prune finished branches, restack the current stack (`--all`: every stack) |
 | `stk continue` / `stk abort` | Resume or abandon an interrupted operation |
 | `stk doctor [--json]` | Validate metadata against the repository |
 | `stk version`, `stk upgrade`, `stk completion <shell>` | Build info, self-update and shell completion |
@@ -1377,8 +1377,14 @@ When a restack hits a conflict it stops, tells you exactly what to do, and
 keeps a journal so `stk continue` resumes the *original* scope and `stk abort`
 restores every branch it had already rewritten — not just the last one.
 
-That pause is kept for the stack you are working on. When `stk sync`, or
-`stk restack` from trunk, covers every stack, a branch on another stack that
+Standing on a stack, `stk sync` and `stk restack` restack that stack alone;
+trunk is still pulled, and the other stacks are left as they were. Switching
+to one of those later — `stk checkout`, `up`, `down`, `top`, `bottom` — says it
+is out of date and offers to restack it. From trunk, or with `--all`, every
+stack is restacked.
+
+That pause is kept for the stack you are working on. When `stk sync --all`,
+`stk restack --all`, or either from trunk, covers every stack, a branch on another stack that
 conflicts — or whose history stk cannot rewrite safely — is put back as it was
 and reported blocked along with its descendants, and the run carries on:
 

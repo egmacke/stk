@@ -168,9 +168,66 @@ func switchTo(a *app, b *stack.Branch) error {
 	}
 	// operations.Switch reports the switch itself, because with --autostash
 	// there are two more lines to interleave with it.
+	from := a.Graph.Current
 	if err := operations.Switch(a.Env, b.Name); err != nil {
 		return err
 	}
 	noteUpstreamGone(a, b)
-	return nil
+	return offerRestack(a, from, b)
+}
+
+// offerRestack offers to restack the stack just switched onto when it is out
+// of date, which is how a stack stk sync left alone catches up.
+//
+// It speaks only on a move between stacks: moving within one is how a stack
+// is worked through mid-change, and nagging at every step would only teach
+// people to ignore it. Without a terminal it says what to run instead.
+func offerRestack(a *app, from, to *stack.Branch) error {
+	if to.IsTrunk || !to.Tracked || !a.Graph.StackNeedsRestack(to) {
+		return nil
+	}
+	if root := a.Graph.Root(to); from != nil && a.Graph.Root(from) == root {
+		return nil
+	}
+	a.Out.Printf("")
+	a.Out.Warnf("The stack containing %s is out of date.", output.BranchName(to.Name))
+	if a.Env.Confirm == nil {
+		a.Out.Printf("Run stk restack to bring it up to date.")
+		return nil
+	}
+	if !a.Env.Autostash {
+		// Restacking would refuse the uncommitted changes, after the switch
+		// has already succeeded; say so rather than fail.
+		if clean, err := a.Repo.IsClean(); err != nil || !clean {
+			a.Out.Printf("Commit or stash your changes, then run stk restack to bring it up to date.")
+			return nil
+		}
+	}
+	ok, err := a.Env.Confirm("Restack it now?", true)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		a.Out.Printf("Leaving it as it is; run stk restack when you are ready.")
+		return nil
+	}
+	// The graph was read before the switch, so it still has the old branch
+	// checked out, and the restack journals where it started from.
+	if err := a.reload(); err != nil {
+		return err
+	}
+	cur := a.Graph.Current
+	if cur == nil {
+		return nil
+	}
+	a.Out.Printf("")
+	_, err = operations.Restack(a.Env, a.Graph, cur, operations.RestackOptions{
+		Scope:       operations.ScopeStack,
+		Heading:     fmt.Sprintf("Restacking the stack containing %s...", cur.Name),
+		DoneMessage: "Stack is up to date.",
+	})
+	if errors.Is(err, operations.ErrConflict) {
+		return errSilent{err}
+	}
+	return err
 }

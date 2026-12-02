@@ -177,8 +177,9 @@ func TestSyncRestacksEveryStack(t *testing.T) {
 	requireEqual(t, r.log("two/ui")[1], "two api", "two/ui still on two/api")
 }
 
-func TestSyncStackLimitsRestackToTheCurrentStack(t *testing.T) {
-	r := newRepoWithRemote(t)
+// twoStacksBehindTrunk builds stacks one and two side by side, then publishes
+// a commit to the remote trunk that neither has, leaving two checked out.
+func twoStacksBehindTrunk(r *repo) {
 	r.stk("create", "one")
 	r.commit("one.txt", "1\n", "one")
 	r.stk("checkout", "main")
@@ -187,13 +188,123 @@ func TestSyncStackLimitsRestackToTheCurrentStack(t *testing.T) {
 
 	clone := r.upstreamClone()
 	r.pushRemoteCommit(clone, "remote work")
+}
 
+func TestSyncRestacksOnlyTheCurrentStack(t *testing.T) {
+	r := newRepoWithRemote(t)
+	twoStacksBehindTrunk(r)
 	oneTip := r.sha("one")
-	r.stk("checkout", "two")
+
+	out := r.stk("--no-interactive", "sync", "--no-cleanup")
+
+	requireEqual(t, r.sha("main"), r.sha("origin/main"), "trunk still pulled")
+	requireEqual(t, r.sha("one"), oneTip, "the other stack was left alone")
+	requireContains(t, strings.Join(r.log("two"), "\n"), "remote work")
+	requireContains(t, out, "Restacking the stack containing two")
+	requireContains(t, out, "Other stacks are out of date and were left alone: one")
+	requireContains(t, out, "stk sync --all")
+}
+
+func TestSyncStackStillLimitsRestackToTheCurrentStack(t *testing.T) {
+	r := newRepoWithRemote(t)
+	twoStacksBehindTrunk(r)
+	oneTip := r.sha("one")
+
 	r.stk("--no-interactive", "sync", "--stack", "--no-cleanup")
 
 	requireEqual(t, r.sha("one"), oneTip, "the other stack was left alone")
 	requireContains(t, strings.Join(r.log("two"), "\n"), "remote work")
+}
+
+func TestSyncAllRestacksEveryStack(t *testing.T) {
+	r := newRepoWithRemote(t)
+	twoStacksBehindTrunk(r)
+
+	out := r.stk("--no-interactive", "sync", "--all", "--no-cleanup")
+
+	requireContains(t, strings.Join(r.log("one"), "\n"), "remote work")
+	requireContains(t, strings.Join(r.log("two"), "\n"), "remote work")
+	requireNotContains(t, out, "left alone")
+	requireEqual(t, r.currentBranch(), "two", "still on the original branch")
+}
+
+func TestSyncFromTrunkRestacksEveryStack(t *testing.T) {
+	r := newRepoWithRemote(t)
+	twoStacksBehindTrunk(r)
+	r.stk("checkout", "main")
+
+	r.stk("--no-interactive", "sync", "--no-cleanup")
+
+	requireContains(t, strings.Join(r.log("one"), "\n"), "remote work")
+	requireContains(t, strings.Join(r.log("two"), "\n"), "remote work")
+}
+
+func TestSyncRejectsAllWithStack(t *testing.T) {
+	r := newRepoWithRemote(t)
+	buildStack(r, "api")
+	requireContains(t, r.stkFail("sync", "--all", "--stack"), "not both")
+}
+
+func TestCheckoutOfAStaleStackSaysToRestack(t *testing.T) {
+	r := newRepoWithRemote(t)
+	twoStacksBehindTrunk(r)
+	r.stk("--no-interactive", "sync", "--no-cleanup")
+	oneTip := r.sha("one")
+
+	out := r.stkAt(r.Root, "", "--no-interactive", "checkout", "one").All()
+	requireContains(t, out, "The stack containing one is out of date.")
+	requireContains(t, out, "Run stk restack")
+	requireEqual(t, r.sha("one"), oneTip, "nothing restacked without asking")
+	requireEqual(t, r.currentBranch(), "one", "switched")
+}
+
+func TestCheckoutOfAStaleStackOffersARestack(t *testing.T) {
+	r := newRepoWithRemote(t)
+	twoStacksBehindTrunk(r)
+	r.stk("--no-interactive", "sync", "--no-cleanup")
+
+	res := r.stkAt(r.Root, "y\n", "--interactive", "checkout", "one")
+	requireEqual(t, res.Code, 0, "exit code")
+	requireContains(t, res.All(), "Restack it now?")
+	requireContains(t, strings.Join(r.log("one"), "\n"), "remote work")
+	requireEqual(t, r.baseOf("one"), r.sha("main"), "one sits on the new trunk")
+	requireEqual(t, r.currentBranch(), "one", "still on the branch switched to")
+}
+
+func TestCheckoutOfAStaleStackRestackDeclined(t *testing.T) {
+	r := newRepoWithRemote(t)
+	twoStacksBehindTrunk(r)
+	r.stk("--no-interactive", "sync", "--no-cleanup")
+	oneTip := r.sha("one")
+
+	res := r.stkAt(r.Root, "n\n", "--interactive", "checkout", "one")
+	requireEqual(t, res.Code, 0, "exit code")
+	requireContains(t, res.All(), "Leaving it as it is")
+	requireEqual(t, r.sha("one"), oneTip, "declined restack left the branch alone")
+	requireEqual(t, r.currentBranch(), "one", "switched")
+}
+
+func TestMovingWithinAStaleStackDoesNotAsk(t *testing.T) {
+	r := newRepoWithRemote(t)
+	r.stk("create", "one")
+	r.commit("one.txt", "1\n", "one")
+	r.stk("create", "two")
+	r.commit("b.txt", "b\n", "b")
+	r.stk("checkout", "one")
+	r.amend("one.txt", "1 rewritten\n", "one rewritten")
+
+	out := r.stkAt(r.Root, "", "--interactive", "up").All()
+	requireNotContains(t, out, "out of date")
+	requireEqual(t, r.currentBranch(), "two", "moved up")
+}
+
+func TestCheckoutOfAnUpToDateStackSaysNothing(t *testing.T) {
+	r := newRepoWithRemote(t)
+	twoStacksBehindTrunk(r)
+	r.stk("--no-interactive", "sync", "--all", "--no-cleanup")
+
+	out := r.stkAt(r.Root, "", "--interactive", "checkout", "one").All()
+	requireNotContains(t, out, "out of date")
 }
 
 func TestSyncNoRestackLeavesBranchesAlone(t *testing.T) {
@@ -474,7 +585,7 @@ func TestSyncIsNotBlockedByAConflictOnAnotherStack(t *testing.T) {
 	r.pushRemoteCommit(clone, "remote work")
 	bTip := r.sha("one/b")
 
-	res := r.stkAt(r.Root, "", "--no-interactive", "sync", "--no-cleanup")
+	res := r.stkAt(r.Root, "", "--no-interactive", "sync", "--all", "--no-cleanup")
 	requireEqual(t, res.Code, 0, "sync exit code")
 	out := res.All()
 	requireContains(t, out, "one/b blocked: conflict while rebasing onto one/a")

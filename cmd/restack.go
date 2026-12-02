@@ -11,7 +11,7 @@ import (
 )
 
 func newRestackCmd() *cobra.Command {
-	var up, only, rebaseMerges bool
+	var up, only, all, rebaseMerges bool
 	var stash autostashPref
 	cmd := &cobra.Command{
 		Use:     "restack",
@@ -22,11 +22,13 @@ func newRestackCmd() *cobra.Command {
 			"in dependency order.\n\n" +
 			"  stk restack          the whole current stack\n" +
 			"  stk restack --up     the current branch and its descendants\n" +
-			"  stk restack --only   the current branch alone",
+			"  stk restack --only   the current branch alone\n" +
+			"  stk restack --all    every stack\n\n" +
+			"From trunk there is no current stack, so every stack is restacked.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if up && only {
-				return errors.New("use either --up or --only, not both")
+			if err := exclusive([]string{"--up", "--only", "--all"}, up, only, all); err != nil {
+				return err
 			}
 			a, err := open()
 			if err != nil {
@@ -42,10 +44,10 @@ func newRestackCmd() *cobra.Command {
 				return err
 			}
 			target := a.Graph.Current
-			if target == nil {
-				return errors.New("HEAD is detached; check out a branch first")
+			if target == nil && !all {
+				return errors.New("HEAD is detached; check out a branch first, or use --all")
 			}
-			if !target.IsTrunk {
+			if target != nil && !target.IsTrunk && !all {
 				if err := a.requireTracked(target); err != nil {
 					return err
 				}
@@ -68,7 +70,7 @@ func newRestackCmd() *cobra.Command {
 				opts.DoneMessage = "Stack is up to date."
 				opts.Heading = fmt.Sprintf("Restacking the stack containing %s...", target.Name)
 			}
-			if target.IsTrunk && !only {
+			if all || target.IsTrunk && !only {
 				// From trunk there is no single current stack, so every stack
 				// above trunk is in scope.
 				opts.Heading = "Restacking every stack..."
@@ -78,8 +80,11 @@ func newRestackCmd() *cobra.Command {
 			if globals.dryRun {
 				a.Out.Printf("%s", output.Heading("Current stack:"))
 				a.Out.Printf("")
-				printTree(a, target.IsTrunk)
+				printTree(a, all || target.IsTrunk)
 				a.Out.Printf("")
+			}
+			if all {
+				opts.Scope = operations.ScopeAll
 			}
 			_, err = operations.Restack(a.Env, a.Graph, target, opts)
 			if errors.Is(err, operations.ErrConflict) {
@@ -90,9 +95,25 @@ func newRestackCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVarP(&up, "up", "u", false, "restack the current branch and its descendants only")
 	cmd.Flags().BoolVarP(&only, "only", "o", false, "restack the current branch only")
+	cmd.Flags().BoolVarP(&all, "all", "a", false, "restack every stack")
 	cmd.Flags().BoolVar(&rebaseMerges, "rebase-merges", false, "preserve merge commits instead of refusing to flatten them")
 	stash.register(cmd)
 	return cmd
+}
+
+// exclusive rejects more than one of a set of mutually exclusive flags,
+// naming the first two that were set.
+func exclusive(names []string, set ...bool) error {
+	var on []string
+	for i, s := range set {
+		if s {
+			on = append(on, names[i])
+		}
+	}
+	if len(on) < 2 {
+		return nil
+	}
+	return fmt.Errorf("use either %s or %s, not both", on[0], on[1])
 }
 
 // errSilent marks an error whose message has already been printed.

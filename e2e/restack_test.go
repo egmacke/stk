@@ -394,3 +394,44 @@ func TestRestackFixesStaleBaseWithoutRewriting(t *testing.T) {
 	requireEqual(t, r.sha("b"), tip, "no rewrite needed")
 	requireEqual(t, r.baseOf("b"), r.sha("a"), "base matches the parent tip")
 }
+
+// twoStacksBehindLocalTrunk builds stacks one and two, then commits to trunk
+// so neither sits on it any more, leaving two checked out.
+func twoStacksBehindLocalTrunk(r *repo) {
+	r.stk("create", "one")
+	r.commit("one.txt", "1\n", "one")
+	r.stk("checkout", "main")
+	r.stk("create", "two")
+	r.commit("two.txt", "2\n", "two")
+	r.git("checkout", "-q", "main")
+	r.commit("trunk.txt", "t\n", "trunk work")
+	r.git("checkout", "-q", "two")
+}
+
+func TestRestackLeavesOtherStacksAlone(t *testing.T) {
+	r := newRepo(t)
+	twoStacksBehindLocalTrunk(r)
+	oneTip := r.sha("one")
+
+	r.stk("restack")
+	requireEqual(t, r.log("two")[1], "trunk work", "two restacked")
+	requireEqual(t, r.sha("one"), oneTip, "the other stack untouched")
+}
+
+func TestRestackAllRestacksEveryStack(t *testing.T) {
+	r := newRepo(t)
+	twoStacksBehindLocalTrunk(r)
+
+	out := r.stk("restack", "--all")
+	requireContains(t, out, "Restacking every stack")
+	requireEqual(t, r.log("one")[1], "trunk work", "one restacked")
+	requireEqual(t, r.log("two")[1], "trunk work", "two restacked")
+	requireEqual(t, r.currentBranch(), "two", "still on the original branch")
+}
+
+func TestRestackAllRejectsAnotherScope(t *testing.T) {
+	r := newRepo(t)
+	buildStack(r, "api")
+	requireContains(t, r.stkFail("restack", "--all", "--up"), "use either --up or --all, not both")
+	requireContains(t, r.stkFail("restack", "-a", "-o"), "use either --only or --all, not both")
+}

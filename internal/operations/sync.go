@@ -26,9 +26,15 @@ const (
 
 // SyncOptions configures stk sync.
 type SyncOptions struct {
+	// StackOnly narrows what is settled on GitHub to the stack containing the
+	// current branch, as the restack already is.
 	StackOnly bool
-	Restack   bool
-	Cleanup   CleanupMode
+	// All restacks every stack. Without it a sync standing on a stack
+	// restacks that stack alone, and leaves the others for when they are
+	// next checked out; from trunk, every stack is restacked either way.
+	All     bool
+	Restack bool
+	Cleanup CleanupMode
 	// NoPulls skips the forge entirely, so cleanup works from git alone.
 	NoPulls bool
 	// AllWorktrees lets the sync move trunk and restack branches checked out
@@ -177,14 +183,16 @@ func Sync(env *Env, opts SyncOptions) (err error) {
 		return nil
 	}
 
-	scope := ScopeAll
-	var target *stack.Branch
-	if opts.StackOnly {
-		scope = ScopeStack
-		target = g.Current
-		if target == nil {
-			return errNoCurrentBranch
-		}
+	if opts.StackOnly && g.Current == nil {
+		return errNoCurrentBranch
+	}
+	scope, target := syncRestackScope(g, opts)
+	heading, done := "Restacking...", "All stacks are up to date."
+	var leftBehind []*stack.Branch
+	if scope == ScopeStack {
+		heading = fmt.Sprintf("Restacking the stack containing %s...", target.Name)
+		done = "Stack is up to date."
+		leftBehind = g.StaleStacks(target)
 	}
 	env.Out.Printf("")
 	if env.DryRun {
@@ -195,8 +203,8 @@ func Sync(env *Env, opts SyncOptions) (err error) {
 	handedOver = true
 	_, err = Restack(env, g, target, RestackOptions{
 		Scope:        scope,
-		Heading:      "Restacking...",
-		DoneMessage:  "All stacks are up to date.",
+		Heading:      heading,
+		DoneMessage:  done,
 		Stash:        stash,
 		TrunkTip:     trunkTip(trunkHeld, trunkSHA),
 		AllWorktrees: opts.AllWorktrees,
@@ -204,7 +212,37 @@ func Sync(env *Env, opts SyncOptions) (err error) {
 		UndoOnStashConflict: true,
 		TrunkBefore:         trunkBefore,
 	})
+	if err == nil {
+		noteLeftBehind(env, leftBehind)
+	}
 	return err
+}
+
+// syncRestackScope picks what stk sync restacks: the stack containing the
+// current branch when there is one, and every stack with --all or from
+// anywhere that belongs to no stack — trunk, an untracked branch, or a
+// detached HEAD.
+func syncRestackScope(g *stack.Graph, opts SyncOptions) (Scope, *stack.Branch) {
+	cur := g.Current
+	if opts.All || cur == nil || cur.IsTrunk || !cur.Tracked {
+		return ScopeAll, nil
+	}
+	return ScopeStack, cur
+}
+
+// noteLeftBehind names the stacks a sync of one stack left out of date, so
+// they are not mistaken for current.
+func noteLeftBehind(env *Env, roots []*stack.Branch) {
+	if len(roots) == 0 || env.DryRun {
+		return
+	}
+	names := make([]string, 0, len(roots))
+	for _, r := range roots {
+		names = append(names, output.BranchName(r.Name))
+	}
+	env.Out.Printf("")
+	env.Out.Printf("Other stacks are out of date and were left alone: %s", strings.Join(names, ", "))
+	env.Out.Printf("Check one out to restack it, or run stk sync --all to restack every stack.")
 }
 
 // repairTrunkBases moves up the base of every trunk child that sits below
